@@ -29,6 +29,20 @@ class TerrainViewer {
     this.prevTime = performance.now();
     this.isFirstPerson = false;
     this.canJump = false;
+    this.isSelectingSpawn = false;
+    this.spawnPoint = null;
+
+    this.raycaster = new THREE.Raycaster();
+    this.mouse = new THREE.Vector2();
+    this.spawnPointPreview = null;
+    this.setupSpawnPointPreview();
+
+    // Add spawn point selection message
+    this.spawnMessage = document.createElement('div');
+    this.spawnMessage.className = 'spawn-message';
+    this.spawnMessage.textContent = 'Click anywhere on the terrain to set spawn point';
+    this.spawnMessage.style.display = 'none';
+    this.container.appendChild(this.spawnMessage);
 
     this.setupLights();
     this.setupCamera();
@@ -47,6 +61,19 @@ class TerrainViewer {
   setupCamera() {
     this.camera.position.set(0, 50, 100);
     this.orbitControls.target.set(0, 0, 0);
+  }
+
+  setupSpawnPointPreview() {
+    // Create a visual indicator for spawn point
+    const geometry = new THREE.CylinderGeometry(0.5, 0, 2, 8);
+    const material = new THREE.MeshBasicMaterial({ 
+      color: 0x00ff00,
+      transparent: true,
+      opacity: 0.7 
+    });
+    this.spawnPointPreview = new THREE.Mesh(geometry, material);
+    this.spawnPointPreview.visible = false;
+    this.scene.add(this.spawnPointPreview);
   }
 
   setupControlsEvents() {
@@ -116,34 +143,101 @@ class TerrainViewer {
     document.addEventListener('keyup', onKeyUp);
 
     // Lock/unlock mouse on click
-    this.renderer.domElement.addEventListener('click', () => {
+    this.renderer.domElement.addEventListener('mousemove', (event) => {
+      if (this.isFirstPerson || !this.isSelectingSpawn) return;
+      
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      this.mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+      
+      this.updateSpawnPointPreview();
+    });
+
+    // Add click handler for spawn point selection
+    this.renderer.domElement.addEventListener('click', (event) => {
       if (this.isFirstPerson) {
         this.fpControls.lock();
+        return;
+      }
+
+      if (this.isSelectingSpawn) {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        this.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+        this.mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+        
+        const spawnPoint = this.getTerrainIntersectionPoint();
+        if (spawnPoint) {
+          this.spawnPoint = spawnPoint.clone();
+          this.spawnPoint.y += 2; // Offset above ground
+          this.isSelectingSpawn = false;
+          this.spawnPointPreview.visible = false;
+          this.spawnMessage.style.display = 'none';
+          this.enterFirstPerson();
+        }
       }
     });
   }
 
-  toggleFirstPerson() {
-    this.isFirstPerson = !this.isFirstPerson;
-    
-    if (this.isFirstPerson) {
-      // Switch to first person
-      this.orbitControls.enabled = false;
-      document.getElementById('fpToggleBtn').textContent = 'Exit First Person';
-      
-      // Position camera at a reasonable height above terrain
-      if (this.terrain) {
-        const startPos = new THREE.Vector3(0, 30, 0);
-        this.camera.position.copy(startPos);
-        this.camera.lookAt(new THREE.Vector3(100, 30, 0));
-      }
+  updateSpawnPointPreview() {
+    if (!this.isSelectingSpawn) return;
+
+    const intersectionPoint = this.getTerrainIntersectionPoint();
+    if (intersectionPoint) {
+      this.spawnPointPreview.position.copy(intersectionPoint);
+      this.spawnPointPreview.position.y += 1;
+      this.spawnPointPreview.visible = true;
     } else {
-      // Switch back to orbit controls
-      this.fpControls.unlock();
-      this.orbitControls.enabled = true;
-      document.getElementById('fpToggleBtn').textContent = 'Enter First Person';
-      this.setupCamera(); // Reset camera to default position
+      this.spawnPointPreview.visible = false;
     }
+  }
+
+  getTerrainIntersectionPoint() {
+    this.raycaster.setFromCamera(this.mouse, this.camera);
+    const intersects = this.raycaster.intersectObject(this.terrain);
+    
+    if (intersects.length > 0) {
+      return intersects[0].point;
+    }
+    return null;
+  }
+
+  toggleFirstPerson() {
+    if (!this.isFirstPerson) {
+      // Start spawn point selection
+      this.isSelectingSpawn = true;
+      this.spawnMessage.style.display = 'block';
+      document.getElementById('fpToggleBtn').textContent = 'Cancel Spawn Selection';
+    } else {
+      // Exit first person
+      this.exitFirstPerson();
+    }
+    
+    this.isFirstPerson = !this.isFirstPerson;
+  }
+
+  enterFirstPerson() {
+    this.orbitControls.enabled = false;
+    document.getElementById('fpToggleBtn').textContent = 'Exit First Person';
+    
+    // Position camera at selected spawn point
+    this.camera.position.copy(this.spawnPoint);
+    this.camera.lookAt(new THREE.Vector3(
+      this.spawnPoint.x + 1,
+      this.spawnPoint.y,
+      this.spawnPoint.z
+    ));
+
+    this.isFirstPerson = true;
+  }
+
+  exitFirstPerson() {
+    this.fpControls.unlock();
+    this.orbitControls.enabled = true;
+    document.getElementById('fpToggleBtn').textContent = 'Enter First Person';
+    this.spawnPointPreview.visible = false;
+    this.spawnMessage.style.display = 'none';
+    this.isSelectingSpawn = false;
+    this.setupCamera(); // Reset camera to default position
   }
 
   updateFirstPersonMovement() {
